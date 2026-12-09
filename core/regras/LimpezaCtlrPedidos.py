@@ -12,8 +12,9 @@ _PADRAO_PREFIXO = re.compile(r"^\s*[A-Z]\s*-\s*")
 # Famílias mantidas na análise (as demais são descartadas)
 FAMILIAS_VALIDAS = ["FILME STRETCH", "FILME STRETCH BLUE"]
 
-# Status considerados em aberto (usados no lead time de estoque)
-STATUS_EM_ABERTO = ["AGUARDANDO APROVAÇÃO", "EM CARTEIRA", "SOLICITAÇÃO DE RESERVA", "RESERVADO"]
+# Status em aberto que saem da limpeza. A análise de pedidos (AnalisePedidos) ainda troca EM CARTEIRA /
+# AGUARDANDO APROVAÇÃO por NÃO PROGRAMADA ou "EM MQ - PREV - dd/mm" pela OF; use AnalisePedidos.status_em_aberto.
+STATUS_EM_ABERTO = ["AGUARDANDO APROVAÇÃO", "EM CARTEIRA", "SOLICITAÇÃO DE RESERVA", "RESERVADO", "EM ROMANEIO"]
 
 
 def normalizar_desc_tecnica(desc: str) -> str:
@@ -33,8 +34,10 @@ def calcular_status_pedido(df: pd.DataFrame, chaves_solicitacao: set) -> pd.Seri
     """Define o status do pedido pela etapa mais avançada (a primeira condição verdadeira vence).
 
     CANCELADO só com cancelado = SIM. anulado = SIM é a NF anulada depois do faturamento (o pedido não
-    foi cancelado): com entrega ao cliente fica ENTREGUE; sem entrega, NF ANULADA (decisão do usuário
+    foi cancelado): com entrega ao cliente fica PEDIDO PRONTO; sem entrega, NF ANULADA (decisão do usuário
     em 10/11/2026; antes o anulado contava como cancelado).
+    PEDIDO PRONTO: entregue ou faturado (decisão do usuário em 01/12/2026, Analise_pedidos rev007; antes
+    eram ENTREGUE e FATURADO).
     FECHADO: fechado = SIM sem faturamento (nem entrega): o pedido foi encerrado no ERP sem sair NF
     (decisão do usuário em 25/11/2026; antes ficava EM CARTEIRA, EM ROMANEIO etc.). Não conta como em
     aberto nem como atraso OTD.
@@ -54,7 +57,7 @@ def calcular_status_pedido(df: pd.DataFrame, chaves_solicitacao: set) -> pd.Seri
         tem_solicitacao,
         df['dt_aprovado'].notna(),
     ]
-    status = ['CANCELADO', 'ENTREGUE', 'NF ANULADA', 'FATURADO', 'FECHADO', 'EM ROMANEIO', 'RESERVADO',
+    status = ['CANCELADO', 'PEDIDO PRONTO', 'NF ANULADA', 'PEDIDO PRONTO', 'FECHADO', 'EM ROMANEIO', 'RESERVADO',
               'SOLICITAÇÃO DE RESERVA', 'EM CARTEIRA']
     return pd.Series(np.select(condicoes, status, default='AGUARDANDO APROVAÇÃO'), index=df.index)
 
@@ -112,12 +115,8 @@ def processar_dataframe_ctlr(df: pd.DataFrame, df_solicitacoes: pd.DataFrame) ->
     df_proc['otd_status'] = np.where(dias_atraso > 0, 'ATRASADO', 'NO PRAZO')
     df_proc.loc[cancelado | fechado | dias_atraso.isna(), 'otd_status'] = None
 
-    # 7. Lead time de estoque: pedido em aberto com embarque para o dia da emissão ou o seguinte.
-    #    Usa o embarque atual para o pedido sair da lista quando o comercial trocar a data.
-    dias_emissao_embarque = (df_proc['embarque'] - df_proc['dt_emissao'].dt.normalize()).dt.days
-    em_aberto = df_proc['status_pedido'].isin(STATUS_EM_ABERTO)
-    df_proc['lead_time_estoque'] = np.where(em_aberto & (dias_emissao_embarque <= 1), 'LEAD TIME ESTOQUE', None)
-
+    # 7. Lead time de estoque, status pela OF, entrada do pedido etc.: ver AnalisePedidos.calcular_colunas
+    #    (precisa do planejamento e dos feriados).
     return df_proc
 
 

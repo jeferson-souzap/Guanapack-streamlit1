@@ -183,3 +183,38 @@ def salvar_maquinas(df: pd.DataFrame) -> dict:
         raise ValueError("; ".join(erros))
     atuais = {l["maquina"]: l for l in db.consultar("SELECT * FROM maquinas")}
     return _aplicar("maquinas", "maquina", atuais, novos, COLUNAS_MAQUINA)
+
+
+# ===================================================================== feriados
+
+COLUNAS_FERIADO = ["data", "descricao"]
+
+
+def feriados_df() -> pd.DataFrame:
+    df = db.consultar_df("SELECT data, descricao, atualizado_em, atualizado_por FROM feriados ORDER BY data")
+    df["data"] = pd.to_datetime(df["data"], errors="coerce").dt.date
+    return df
+
+
+def carregar_feriados() -> tuple[str, ...]:
+    """Datas (aaaa-mm-dd) dos feriados: dias úteis da análise de pedidos (entrada do pedido e lead time)."""
+    return tuple(l["data"] for l in db.consultar("SELECT data FROM feriados ORDER BY data"))
+
+
+def salvar_feriados(df: pd.DataFrame) -> dict:
+    novos, erros = {}, []
+    for i, r in enumerate(df.to_dict("records"), start=1):
+        if all(_vazio(r.get(c)) for c in COLUNAS_FERIADO):
+            continue
+        d = pd.to_datetime(r.get("data"), errors="coerce", dayfirst=True)
+        if _vazio(r.get("data")) or pd.isna(d):
+            erros.append(f"linha {i}: informe a data")
+            continue
+        chave = d.strftime("%Y-%m-%d")
+        if chave in novos:
+            erros.append(f"{d:%d/%m/%Y}: data repetida")
+        novos[chave] = {"data": chave, "descricao": _txt(r.get("descricao"))}
+    if erros:
+        raise ValueError("; ".join(erros))
+    atuais = {l["data"]: l for l in db.consultar("SELECT * FROM feriados")}
+    return _aplicar("feriados", "data", atuais, novos, COLUNAS_FERIADO)

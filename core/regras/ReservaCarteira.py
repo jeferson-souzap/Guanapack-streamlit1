@@ -21,6 +21,10 @@ Regra:
   cliente_kanban está na lista só atende, na 1ª passada, os pedidos desse cliente. Depois os pedidos
   que ficaram sem estoque são refeitos com o que sobrou desses pallets liberado para todos.
   Ex.: kanban "BRASKEM - TRIUNFO" vai primeiro para "Braskem - Triunfo (1203)" e outras unidades.
+- Exportação nunca usa estoque (regra do usuário, 26/11/2026): pedido com mercado de exportação na
+  carteira fica "NÃO" (motivo "exportação não usa estoque") e vai para o encaixe em máquina.
+- Antes da reserva, a verificação das OFs em máquina (VerificacaoMaquina) mostra quais OFs já têm
+  estoque exato ou alternativo disponível.
 """
 import pandas as pd
 
@@ -36,6 +40,7 @@ SEM_ESTOQUE = "NÃO"
 COLUNAS_PEDIDO = ['num_pedido', 'prog', 'cliente', 'dt_embarque', 'id_pa', 'produto', 'formulacao',
                   'qtde_kg', 'tipo_venda']
 
+MOTIVO_EXPORTACAO = "exportação não usa estoque"
 TIPO_ESTOQUE_USADO = "DISPONIVEL"
 TOLERANCIA_QTD = 0.05            # ±5% sobre o qtde_kg do pedido
 TOLERANCIA_MICRA = 2.0           # micra até 2 acima ou abaixo
@@ -93,8 +98,11 @@ def preparar_pallets(df_estoque: pd.DataFrame, prioritarios: ListaPrioritarios |
     pallets['seq_pallet'] = pallets.groupby('linha_estoque').cumcount() + 1
     pallets['peso_liquido'] = pallets['peso_liquido'] / pallets['qtd_pallets']
     pallets['peso_bruto'] = pallets['peso_bruto'] / pallets['qtd_pallets']
-    pallets['id_pallet'] = (pallets['id_of'].astype(str) + '/' + pallets['rua'].astype(str)
-                            + '/' + pallets['seq_pallet'].astype(str) + 'de' + pallets['qtd_pallets'].astype(str))
+    # Rua (ou OF) vazia no relatório: no pandas 3 astype(str) deixa NaN e o id inteiro ficaria vazio
+    def _txt(col):
+        return pallets[col].map(lambda v: '' if pd.isna(v) else str(v))
+    pallets['id_pallet'] = (_txt('id_of') + '/' + (_txt('rua').replace('', 'SEM RUA')) + '/'
+                            + _txt('seq_pallet') + 'de' + _txt('qtd_pallets'))
     pallets['dias_parado'] = pallets['dias_parado'].fillna(0)
     pallets['disponivel'] = True
     # Kanban de cliente prioritário: linhas da lista donas do pallet (vazio = livre para todos)
@@ -347,12 +355,13 @@ def _processar_pedido(pedido, pallets: pd.DataFrame, rank_formulacao: dict[str, 
 def sugerir_reservas(df_carteira: pd.DataFrame, df_estoque: pd.DataFrame,
                      rank_formulacao: dict[str, int], df_solicitacoes: pd.DataFrame | None = None,
                      prioritarios: ListaPrioritarios | None = None,
-                     descontar_solicitado: bool = True) -> pd.DataFrame:
+                     descontar_solicitado: bool = True, df_ctlr: pd.DataFrame | None = None) -> pd.DataFrame:
     """Aplica a regra de reserva em toda a carteira, em ordem de embarque.
 
     Devolve uma linha por pedido dizendo se tem estoque e, se for alternativo, qual produto usar.
     df_solicitacoes: relatório SOLICITACOES_RESERVA (desconta o estoque já solicitado).
     prioritarios: lista de clientes prioritários (kanban deles vai primeiro para eles).
+    df_ctlr: CTLR (opcional) para achar os pedidos de exportação (CFOP 7xxx ou UF "EX"), além do mercado.
     """
     pedidos = preparar_pedidos(df_carteira, prioritarios)
     pallets = preparar_pallets(df_estoque, prioritarios)
@@ -361,8 +370,17 @@ def sugerir_reservas(df_carteira: pd.DataFrame, df_estoque: pd.DataFrame,
     total_por_produto = pallets.groupby(pallets['id_pa'].map(_id_produto))['peso_liquido'].sum()
     saldo = {k: total_por_produto[k] - v for k, v in solicitado.items() if k in total_por_produto.index}
 
+    from core.regras.VerificacaoMaquina import eh_pedido_exportacao, pedidos_exportacao
+    chaves_exp = pedidos_exportacao(df_carteira, df_ctlr)
+    exportacao = pd.Series([eh_pedido_exportacao(p, g, chaves_exp) for p, g in zip(pedidos['num_pedido'], pedidos['prog'])],
+                           index=pedidos.index, dtype=bool)
+
     def processar(indice, liberado):
         pedido = pedidos.loc[indice]
+        if exportacao[indice]:
+            return {'tem_estoque': SEM_ESTOQUE, 'atendimento': None, 'alternativo_usado': None,
+                    'motivo_sem_estoque': MOTIVO_EXPORTACAO, 'qtd_pallets_reservados': 0,
+                    'peso_reservado': None, 'pallets_reservados': None}
         resumo, escolhidos = _processar_pedido(pedido, pallets, rank_formulacao, saldo, solicitado, liberado)
         # O que vai ser reservado: pallets identificados por OF/rua/sequência
         reservados = pallets.loc[escolhidos]
@@ -383,4 +401,5 @@ def sugerir_reservas(df_carteira: pd.DataFrame, df_estoque: pd.DataFrame,
                 resumos[i] = processar(i, True)
 
     saida = pd.DataFrame([resumos[i] for i in pedidos.index], index=pedidos.index)
-    return pd.concat([pedidos[COLUNAS_PEDIDO], saida], axis=1)
+    colunas = COLUNAS_PEDIDO + (['mercado'] if 'mercado' in pedidos else [])
+    return pd.concat([pedidos[colunas], saida], axis=1)

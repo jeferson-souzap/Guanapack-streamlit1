@@ -21,6 +21,7 @@ CADASTROS_DIR = BASE_DIR / "cadastros"
 ARQ_FORMULACOES_RANK = CADASTROS_DIR / "FORMULACOES_RANK.csv"
 ARQ_CLIENTES_PRIORITARIOS = CADASTROS_DIR / "CLIENTES_PRIORITARIOS.csv"
 ARQ_MAQUINAS = CADASTROS_DIR / "MAQUINAS.csv"
+ARQ_FERIADOS = CADASTROS_DIR / "FERIADOS.csv"      # nacionais 2026-2027 (inclua municipais e paradas na tela)
 
 # Pasta usada quando não há nada salvo para o usuário/PC
 PASTA_PADRAO = r"G:\PCP\10. Programação\00. Diário\Jeferson\report"
@@ -92,6 +93,9 @@ PARAMETROS = {
                   "disso é salto e precisa de OF de estoque de micra intermediária (encaixe e simulação)", "Encaixe"),
         Parametro("encaixar_alternativos", 0, "int", "Encaixe e simulação: 1 = encaixa também os pedidos que a reserva "
                   "atende só com estoque alternativo; 0 = só os pedidos sem estoque", "Encaixe"),
+        Parametro("media_meses", 6, "int", "Média de venda: meses fechados usados na média (1 a 24; o mês atual fica fora)",
+                  "Pedidos e OTD"),
+        Parametro("media_por_embarque", 0, "int", "Média de venda: data base 0 = emissão; 1 = embarque", "Pedidos e OTD"),
         Parametro("dias_tolerancia_relatorio", 0, "int", "Relatório salvo há mais de N dias recebe aviso (0 = só hoje passa)", "Relatórios"),
     ]
 }

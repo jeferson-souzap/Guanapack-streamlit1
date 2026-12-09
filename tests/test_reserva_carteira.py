@@ -199,3 +199,11 @@ def test_sobra_do_kanban_prioritario_volta_para_os_outros():
     estoque = processar_dataframe_estoque(pd.DataFrame([_pallet_kanban(1000, 'BRASKEM - TRIUNFO')]))
     r = sugerir_reservas(pd.DataFrame([pedido(1, 1000)]), estoque, RANK, prioritarios=lista).set_index('num_pedido')
     assert r.at[1, 'tem_estoque'] == TEM_ESTOQUE          # 2ª passada: ninguém da Braskem pediu
+
+
+def test_pallet_sem_rua():
+    # Relatório com a rua vazia: o pallet continua identificado (antes dava TypeError no join)
+    p = dict(pallet(1, 1000), rua=None)
+    r = reservar([pedido(1, 1000)], [p])
+    assert r.at[1, 'tem_estoque'] == TEM_ESTOQUE
+    assert r.at[1, 'pallets_reservados'] == 'OF1/SEM RUA/1de1'

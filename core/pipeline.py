@@ -6,12 +6,13 @@ Cadeia de cálculo, em memória, a partir dos relatórios da pasta:
     solicit. ┤                                ├─> encaixe em máquina / simulação da programação
     CTLR ────┴─> limpeza do CTLR ─> data OTD ─┤
     planej. ───> limpeza ─> extrusão stretch ─┘
+                                 └─> análise de pedidos (status pela OF, lead time, entrada, alerta 24 h)
 
 Cada etapa fica em cache pela assinatura dos arquivos que usa (caminho + data + tamanho), pelos
 cadastros e pelos parâmetros que a afetam. Mudar o cadastro de máquinas, por exemplo, refaz só o
 encaixe; a limpeza e a reserva continuam do cache.
 
-As regras ficam em core/regras (as mesmas do Guanapack-Flask, conferidas com a planilha Excel).
+As regras ficam em core/regras (vindas do antigo Guanapack-Flask, conferidas com a planilha Excel).
 Os dataframes devolvidos são compartilhados pelo cache: não altere, faça .copy() antes.
 """
 import hashlib
@@ -23,7 +24,7 @@ import pandas as pd
 import streamlit as st
 
 from core import cadastros, contexto, relatorios
-from core.regras import AtrasoOtd, EncaixeMaquinas, ReservaCarteira
+from core.regras import AnalisePedidos, AtrasoOtd, EncaixeMaquinas, ReservaCarteira
 from core.regras.AtrasoOtd import calcular_atraso_otd, mapa_data_otd
 from core.regras.ConferenciaLimpeza import conferir_limpeza
 from core.regras.EncaixeMaquinas import MODOS_ENCAIXE, NAO_QUEBRAR, gerar_encaixe
@@ -33,6 +34,7 @@ from core.regras.LimpezaPlanejamento import filtrar_extrusao_stretch, processar_
 from core.regras.Prioridade import ListaPrioritarios
 from core.regras.Maquinas import montar_regras
 from core.regras.ReservaCarteira import sugerir_reservas
+from core.regras.VerificacaoMaquina import verificar_estoque_maquina
 
 
 class FaltaRelatorio(Exception):
@@ -95,13 +97,36 @@ def etapa_atraso(sig_ctlr, sig_solic, sig_plan, hoje, dias_otd):
     return calcular_atraso_otd(ctlr, stretch, hoje=hoje)
 
 
+@st.cache_resource(show_spinner="Calculando status, lead time e pedidos do dia…", max_entries=4)
+def etapa_pedidos(chave_atraso: tuple, feriados: tuple):
+    ctlr = etapa_atraso(*chave_atraso)
+    sig_plan, hoje = chave_atraso[2], chave_atraso[3]
+    stretch = etapa_planejamento(sig_plan)[1] if sig_plan else pd.DataFrame()
+    return AnalisePedidos.calcular_colunas(ctlr, stretch, feriados, hoje=hoje)
+
+
 @st.cache_resource(show_spinner="Gerando a reserva da carteira…", max_entries=4)
-def etapa_reserva(sig_carteira, sig_estoque, sig_solic, rank: tuple, prioritarios: tuple, params: tuple):
+def etapa_reserva(sig_carteira, sig_estoque, sig_solic, rank: tuple, prioritarios: tuple, params: tuple,
+                  sig_ctlr=None):
     _aplicar_parametros(dict(params))
     estoque, _ = etapa_estoque(sig_estoque)
+    ctlr = relatorios.ler(*sig_ctlr) if sig_ctlr else None          # exportação nunca usa estoque
     pedidos = sugerir_reservas(_df(sig_carteira, "carteira"), estoque, dict(rank), _df(sig_solic, "solicitacoes"),
-                               ListaPrioritarios([dict(l) for l in prioritarios]))
+                               ListaPrioritarios([dict(l) for l in prioritarios]), df_ctlr=ctlr)
     return pedidos.drop(columns=[c for c in ('linhas_cliente',) if c in pedidos])
+
+
+@st.cache_resource(show_spinner="Conferindo o estoque das OFs em máquina…", max_entries=4)
+def etapa_verificacao_maquina(sig_plan, sig_estoque, sig_carteira, sig_solic, sig_ctlr, rank: tuple,
+                              prioritarios: tuple, params: tuple):
+    """Antes da reserva: as OFs em máquina que já têm estoque exato ou alternativo disponível."""
+    _aplicar_parametros(dict(params))
+    estoque, _ = etapa_estoque(sig_estoque)
+    plan = etapa_planejamento(sig_plan)[0]
+    ctlr = relatorios.ler(*sig_ctlr) if sig_ctlr else None
+    return verificar_estoque_maquina(plan, estoque, dict(rank), _df(sig_carteira, "carteira"),
+                                     _df(sig_solic, "solicitacoes"),
+                                     ListaPrioritarios([dict(l) for l in prioritarios]), ctlr)
 
 
 @st.cache_resource(show_spinner="Encaixando os pedidos sem estoque nas máquinas…", max_entries=4)
@@ -151,6 +176,7 @@ class Contexto:
     rank: tuple
     prioritarios: tuple
     maquinas: tuple
+    feriados: tuple = ()
     erros: dict = field(default_factory=dict)
 
     def ok(self, *chaves) -> bool:
@@ -176,7 +202,14 @@ class Contexto:
         if not self.ok("carteira", "estoque", "solicitacoes") or not self.rank:
             return None
         return (self.sig["carteira"], self.sig["estoque"], self.sig["solicitacoes"], self.rank, self.prioritarios,
-                self._params)
+                self._params, self.sig["ctlr"] if self.ok("ctlr") else None)
+
+    @property
+    def chave_verificacao(self):
+        if self.chave_reserva is None or not self.ok("planejamento"):
+            return None
+        return (self.sig["planejamento"], self.sig["estoque"], self.sig["carteira"], self.sig["solicitacoes"],
+                self.sig["ctlr"] if self.ok("ctlr") else None, self.rank, self.prioritarios, self._params)
 
     @property
     def chave_encaixe(self):
@@ -196,6 +229,12 @@ class Contexto:
             raise FaltaRelatorio(", ".join(self.faltando("ctlr", "solicitacoes")))
         return etapa_atraso(*self.chave_atraso)
 
+    def pedidos(self):
+        """CTLR com data/atraso OTD e as colunas da análise de pedidos (AnalisePedidos.calcular_colunas)."""
+        if self.chave_atraso is None:
+            raise FaltaRelatorio(", ".join(self.faltando("ctlr", "solicitacoes")))
+        return etapa_pedidos(self.chave_atraso, self.feriados)
+
     def planejamento(self):
         if not self.ok("planejamento"):
             raise FaltaRelatorio(", ".join(self.faltando("planejamento")))
@@ -206,6 +245,13 @@ class Contexto:
             raise FaltaRelatorio(", ".join(self.faltando("carteira", "estoque", "solicitacoes"))
                                  or "nenhuma formulação cadastrada (Cadastros > Formulações)")
         return etapa_reserva(*self.chave_reserva)
+
+    def verificacao_maquina(self):
+        """OFs em máquina com o estoque exato e alternativo disponível (roda antes da reserva)."""
+        if self.chave_verificacao is None:
+            raise FaltaRelatorio(", ".join(self.faltando("planejamento", "carteira", "estoque", "solicitacoes"))
+                                 or "nenhuma formulação cadastrada (Cadastros > Formulações)")
+        return etapa_verificacao_maquina(*self.chave_verificacao)
 
     def encaixe(self):
         """(pedidos, filas, resumo)."""
@@ -238,6 +284,7 @@ def montar_contexto() -> Contexto:
         pasta=str(pasta), origem_pasta=origem, hoje=pd.Timestamp.now().strftime("%Y-%m-%d"), sig=sig,
         situacao=situacao, params=params, rank=tuple(sorted(cadastros.carregar_rank().items())),
         prioritarios=_tupla(cadastros.carregar_prioritarios()), maquinas=_tupla(cadastros.carregar_maquinas()),
+        feriados=cadastros.carregar_feriados(),
     )
 
 
@@ -272,7 +319,7 @@ def conferir_versao_cache():
 
 
 def limpar_cache():
-    for etapa in (etapa_estoque, etapa_ctlr, etapa_planejamento, etapa_atraso, etapa_reserva, etapa_encaixe,
-                  relatorios.ler):
+    for etapa in (etapa_estoque, etapa_ctlr, etapa_planejamento, etapa_atraso, etapa_pedidos, etapa_reserva,
+                  etapa_verificacao_maquina, etapa_encaixe, relatorios.ler):
         etapa.clear()
     st.cache_data.clear()

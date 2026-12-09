@@ -2,7 +2,7 @@
 Banco SQLite do app (dados/guanapack.sqlite3).
 
 Fica no banco só o que é do usuário e precisa durar entre uma consulta e outra:
-- cadastros: rank de formulações, clientes prioritários (especiais) e regras das máquinas;
+- cadastros: rank de formulações, clientes prioritários (especiais), regras das máquinas e feriados;
 - locais da pasta de relatórios por usuário e PC, e o nome do arquivo de cada relatório;
 - parâmetros das regras, módulos ativos e preferências de cada usuário;
 - cenários salvos da simulação da programação, anotações nos pedidos e auditoria de toda alteração
@@ -22,7 +22,7 @@ import pandas as pd
 
 import config
 
-VERSAO_ESQUEMA = 4
+VERSAO_ESQUEMA = 6
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -56,6 +56,12 @@ CREATE TABLE IF NOT EXISTS maquinas (
     tubete_min REAL, tubete_max REAL,
     largura_min REAL, largura_max REAL,
     observacao TEXT,
+    atualizado_em TEXT,
+    atualizado_por TEXT
+);
+CREATE TABLE IF NOT EXISTS feriados (
+    data TEXT PRIMARY KEY,
+    descricao TEXT,
     atualizado_em TEXT,
     atualizado_por TEXT
 );
@@ -99,6 +105,29 @@ CREATE TABLE IF NOT EXISTS anotacoes (
     criado_em TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_anotacoes_pedido ON anotacoes (num_pedido, prog);
+-- Esquema 6 (análise de pedidos rev011): "já pedi nova data" e as fotos do OTD e do lead time de estoque
+CREATE TABLE IF NOT EXISTS tratativas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    num_pedido INTEGER NOT NULL,
+    prog INTEGER NOT NULL,
+    nova_data TEXT,
+    observacao TEXT,
+    usuario TEXT, pc TEXT,
+    criado_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_tratativas_pedido ON tratativas (num_pedido, prog);
+CREATE TABLE IF NOT EXISTS historico_otd (
+    chave TEXT PRIMARY KEY,
+    num_ped INTEGER, num_prog INTEGER, nome_cli TEXT, produto TEXT, categoria TEXT, uf TEXT,
+    data_otd TEXT, embarque TEXT, peso REAL, resultado TEXT, dias_atraso REAL,
+    registrado_em TEXT, atualizado_em TEXT
+);
+CREATE TABLE IF NOT EXISTS historico_lead (
+    chave TEXT PRIMARY KEY,
+    num_ped INTEGER, num_prog INTEGER, nome_cli TEXT, produto TEXT, categoria TEXT, uf TEXT,
+    emissao TEXT, embarque TEXT, peso REAL, atendido_em TEXT, resultado TEXT,
+    registrado_em TEXT, atualizado_em TEXT
+);
 CREATE TABLE IF NOT EXISTS cenarios_simulacao (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nome TEXT NOT NULL,
@@ -191,6 +220,12 @@ def inicializar():
                 valores.update(ativa=1, atualizado_em=agora(), atualizado_por='carga inicial')
                 c.execute(f"INSERT INTO maquinas ({', '.join(valores)}) VALUES ({', '.join('?' * len(valores))})",
                           tuple(valores.values()))
+
+        if _vazia(c, "feriados") and config.ARQ_FERIADOS.exists():
+            df = _ler_csv(config.ARQ_FERIADOS)
+            c.executemany("INSERT OR IGNORE INTO feriados (data, descricao, atualizado_em, atualizado_por) "
+                          "VALUES (?, ?, ?, 'carga inicial')",
+                          [(r['data'], r.get('descricao') or None, agora()) for r in df.to_dict('records')])
 
         if _vazia(c, "locais_relatorios"):
             c.executemany("INSERT INTO locais_relatorios (usuario, pc, pasta, observacao, atualizado_em) "

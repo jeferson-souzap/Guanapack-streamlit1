@@ -45,9 +45,9 @@ def _bloco(titulo: str, func, coluna: str, cols: list | None = None):
                      width="stretch")
 
 
-_bloco("Pedido no CTLR", c.ctlr, "num_ped",
+_bloco("Pedido no CTLR", c.pedidos, "num_ped",
        ["num_ped", "num_prog", "nome_cli", "desc_tec", "peso", "dt_emissao", "embarque", "data_otd", "prev_prod",
-        "status_pedido", "atraso_otd", "otd_status"])
+        "final_prev_of", "status_pedido", "atraso_otd", "lead_time", "entrada_pedido", "alerta_24h", "otd_status"])
 _bloco("Pallets do estoque ligados ao pedido", c.estoque, "pedido")
 _bloco("Reserva de estoque", c.reserva, "num_pedido")
 _bloco("Encaixe em máquinas (sugestão)", lambda: c.encaixe()[0], "num_pedido")

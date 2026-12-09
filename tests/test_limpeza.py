@@ -35,21 +35,21 @@ def test_data_do_excel_e_data_vazia():
 
 
 def test_anulado_e_nf_anulada_e_nao_cancelado():
-    # anulado = SIM é a NF anulada depois do faturamento: entregue -> ENTREGUE; senão NF ANULADA
+    # anulado = SIM é a NF anulada depois do faturamento: entregue -> PEDIDO PRONTO; senão NF ANULADA
     df = limpar(linha_ctlr(num_ped=1, anulado='SIM', dt_faturamento='08/10/26', dt_entrega_cli='10/10/26'),
                 linha_ctlr(num_ped=2, anulado='SIM', dt_faturamento='08/10/26'),
                 linha_ctlr(num_ped=3, cancelado='SIM', dt_faturamento='08/10/26'))
-    assert df['status_pedido'].tolist() == ['ENTREGUE', 'NF ANULADA', 'CANCELADO']
+    assert df['status_pedido'].tolist() == ['PEDIDO PRONTO', 'NF ANULADA', 'CANCELADO']
 
 
 def test_fechado_sem_faturamento_fica_fechado():
-    # fechado = SIM sem NF -> FECHADO (antes ficava EM CARTEIRA / EM ROMANEIO); com NF continua FATURADO
+    # fechado = SIM sem NF -> FECHADO (antes ficava EM CARTEIRA / EM ROMANEIO); com NF continua PEDIDO PRONTO (era FATURADO)
     df = limpar(linha_ctlr(num_ped=1, fechado='SIM', dt_aprovado='01/10/26', embarque='05/10/26'),
                 linha_ctlr(num_ped=2, fechado='SIM', dt_romaneio='04/10/26'),
                 linha_ctlr(num_ped=3, fechado='SIM', dt_faturamento='08/10/26'),
                 linha_ctlr(num_ped=4, fechado='SIM', cancelado='SIM'),
                 linha_ctlr(num_ped=5, fechado='NÃO', dt_aprovado='01/10/26'))
-    assert df['status_pedido'].tolist() == ['FECHADO', 'FECHADO', 'FATURADO', 'CANCELADO', 'EM CARTEIRA']
+    assert df['status_pedido'].tolist() == ['FECHADO', 'FECHADO', 'PEDIDO PRONTO', 'CANCELADO', 'EM CARTEIRA']
     assert pd.isna(df.at[0, 'otd_status']) and pd.isna(df.at[0, 'otd_dias_atraso'])
 
 

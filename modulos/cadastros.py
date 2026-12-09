@@ -1,4 +1,4 @@
-"""Cadastros no banco: rank de formulações, clientes prioritários e regras das máquinas."""
+"""Cadastros no banco: rank de formulações, clientes prioritários, regras das máquinas e feriados."""
 import pandas as pd
 import streamlit as st
 
@@ -23,7 +23,7 @@ def _salvar(func, df: pd.DataFrame, nome: str):
 
 
 SO_LEITURA = ["atualizado_em", "atualizado_por"]
-aba1, aba2, aba3 = st.tabs(["Rank de formulações", "Clientes prioritários", "Máquinas"])
+aba1, aba2, aba3, aba4 = st.tabs(["Rank de formulações", "Clientes prioritários", "Máquinas", "Feriados"])
 
 with aba1:
     st.caption("Rank menor = formulação mais simples. Na reserva, o alternativo pode usar formulação de rank maior "
@@ -56,8 +56,20 @@ with aba3:
     if st.button("Salvar máquinas", type="primary"):
         _salvar(cadastros.salvar_maquinas, ed, "Máquinas")
 
+with aba4:
+    st.caption("Dias que não são úteis, além de sábado e domingo. Usados na análise de pedidos: entrada do pedido "
+               "(desde o último dia útil) e lead time de estoque (embarque até o próximo dia útil). Já vêm os "
+               "nacionais de 2026 e 2027; inclua os municipais e as paradas da fábrica.")
+    df = cadastros.feriados_df()
+    ed = st.data_editor(df, num_rows="dynamic", hide_index=True, width="stretch", key="ed_fer", disabled=SO_LEITURA,
+                        column_config={"data": st.column_config.DateColumn("data", format="DD/MM/YYYY", required=True),
+                                       "descricao": st.column_config.TextColumn("descrição", width="large")})
+    if st.button("Salvar feriados", type="primary"):
+        _salvar(cadastros.salvar_feriados, ed, "Feriados")
+
 st.divider()
-c1, c2, c3 = st.columns(3)
+c1, c2, c3, c4 = st.columns(4)
 c1.download_button("Formulações (Excel)", lambda: ui.excel(cadastros.formulacoes_df(), "formulacoes"), "formulacoes.xlsx")
 c2.download_button("Prioritários (Excel)", lambda: ui.excel(cadastros.prioritarios_df(), "prioritarios"), "prioritarios.xlsx")
 c3.download_button("Máquinas (Excel)", lambda: ui.excel(cadastros.maquinas_df(), "maquinas"), "maquinas.xlsx")
+c4.download_button("Feriados (Excel)", lambda: ui.excel(cadastros.feriados_df(), "feriados"), "feriados.xlsx")
